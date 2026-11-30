@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sound Sticker Maker</title>
+<style>
+:root{--bg:#f4f1ec;--panel:#fff;--ink:#1b2321;--mute:#5d6a66;--line:#d9d3c8;--accent:#0f7b5f;--accent-ink:#fff;--c1:#e4dfd5;--c2:#f4f1ec;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#151a19;--panel:#1e2523;--ink:#eaf0ed;--mute:#9aa8a3;--line:#33403c;--accent:#3fcf9f;--accent-ink:#06261c;--c1:#2a3330;--c2:#1e2523}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#151a19;--panel:#1e2523;--ink:#eaf0ed;--mute:#9aa8a3;--line:#33403c;--accent:#3fcf9f;--accent-ink:#06261c;--c1:#2a3330;--c2:#1e2523}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS","Segoe UI",system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:28px 18px 48px}
+h1{font:700 clamp(28px,6vw,44px)/1.05 Georgia,"Times New Roman",serif;margin:0 0 8px;letter-spacing:-.02em}
+.lead{color:var(--mute);margin:0 0 24px;max-width:56ch}
+.grid{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:28px;align-items:start}
+@media (max-width:700px){.grid{grid-template-columns:1fr}}
+.stage{background:repeating-conic-gradient(var(--c1) 0 25%,var(--c2) 0 50%) 0 0/20px 20px;border:2px solid var(--ink);border-radius:28px;padding:10px;position:sticky;top:12px}
+canvas{display:block;width:100%;height:auto;border-radius:18px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:16px 0}
+legend{font-weight:700;padding:0 8px 0 0;font-size:17px}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+input[type=text],select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=file]{width:100%;font-size:14px;color:var(--ink)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+button{font:inherit;font-weight:700;border:2px solid var(--ink);background:var(--panel);color:var(--ink);padding:10px 16px;border-radius:999px;cursor:pointer;min-height:44px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.note{font-size:14px;color:var(--mute)}
+#status{min-height:22px;font-size:14px;color:var(--accent);margin-top:10px}
+.warn{border-left:4px solid var(--accent);padding:6px 0 6px 14px;margin:22px 0 0;font-size:14px;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>Sound Sticker Maker</h1>
+<p class="lead">Turn a picture or video frame into a 512×512 sticker and pair it with a short audio clip, all in your browser. Nothing is uploaded.</p>
+<div class="grid">
+  <div class="stage"><canvas id="cv" width="512" height="512" aria-label="Sticker preview"></canvas></div>
+  <div>
+    <fieldset><legend>Picture</legend>
+      <input type="file" id="media" accept="image/*,video/*" aria-label="Choose image or video">
+      <label for="frame" id="frameLbl" hidden>Video frame</label>
+      <input type="range" id="frame" min="0" max="1" step="0.01" value="0" hidden>
+      <label for="fit">Fit</label>
+      <select id="fit"><option value="contain">Whole picture</option><option value="cover">Fill the square</option></select>
+      <label for="cap">Caption (optional)</label>
+      <input type="text" id="cap" maxlength="30" placeholder="e.g. Oh no!">
+    </fieldset>
+    <fieldset><legend>Sound</legend>
+      <input type="file" id="aud" accept="audio/*,video/*" aria-label="Choose audio file">
+      <div class="row"><button id="rec" type="button">Record voice</button><button id="play" type="button" disabled>Play clip</button></div>
+      <label for="start">Start: <span id="sv">0.0</span>s</label>
+      <input type="range" id="start" min="0" max="0" step="0.1" value="0" disabled>
+      <label for="len">Length: <span id="lv">5.0</span>s (max 10)</label>
+      <input type="range" id="len" min="0.5" max="10" step="0.1" value="5" disabled>
+    </fieldset>
+    <fieldset><legend>Get it</legend>
+      <div class="row">
+        <button id="dlS" class="primary" type="button" disabled>Download sticker</button>
+        <button id="dlA" type="button" disabled>Download audio</button>
+        <button id="share" type="button" disabled>Share both</button>
+      </div>
+      <div id="status" role="status"></div>
+    </fieldset>
+  </div>
+</div>
+<p class="warn">WhatsApp’s built-in sound stickers use a private format that other tools can’t create. This tool makes a normal sticker plus a matching audio clip, so send them together or add the sticker to a pack with a sticker app.</p>
+</main>
+<script>
+const $=s=>document.querySelector(s),cv=$('#cv'),ctx=cv.getContext('2d');
+let src=null,vid=null,buf=null,node=null,actx=null;
+const status=m=>{$('#status').textContent=m};
+const AC=()=>actx||(actx=new (window.AudioContext||window.webkitAudioContext)());
+
+function draw(){
+  ctx.clearRect(0,0,512,512);
+  if(src){
+    const w=src.videoWidth||src.naturalWidth,h=src.videoHeight||src.naturalHeight;
+    const k=$('#fit').value==='cover'?Math.max(512/w,512/h):Math.min(512/w,512/h);
+    ctx.drawImage(src,(512-w*k)/2,(512-h*k)/2,w*k,h*k);
+  }
+  const t=$('#cap').value.trim();
+  if(t){
+    ctx.font='900 56px "Trebuchet MS",Arial,sans-serif';ctx.textAlign='center';ctx.textBaseline='bottom';
+    ctx.lineJoin='round';ctx.lineWidth=12;ctx.strokeStyle='#000';ctx.fillStyle='#fff';
+    ctx.strokeText(t,256,500,480);ctx.fillText(t,256,500,480);
+  }
+  updateBtns();
+}
+function updateBtns(){
+  $('#dlS').disabled=!src;$('#dlA').disabled=!buf;$('#play').disabled=!buf;$('#share').disabled=!(src&&buf);
+}
+
+$('#media').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const url=URL.createObjectURL(f);
+  if(f.type.startsWith('video/')){
+    vid=document.createElement('video');vid.muted=true;vid.playsInline=true;vid.src=url;
+    await new Promise(r=>vid.onloadeddata=r);
+    src=vid;$('#frame').hidden=$('#frameLbl').hidden=false;$('#frame').max=vid.duration||1;$('#frame').value=0;
+    vid.currentTime=0.05;vid.onseeked=draw;
+    if(!buf)try{await loadAudio(await f.arrayBuffer());status('Used the video’s sound. You can replace it below.')}catch(_){status('Picture ready. This video’s sound couldn’t be read, so choose or record audio.')}
+  }else{
+    const im=new Image();im.src=url;await im.decode();src=im;vid=null;$('#frame').hidden=$('#frameLbl').hidden=true;draw();
+  }
+};
+$('#frame').oninput=e=>{if(vid)vid.currentTime=+e.target.value};
+$('#fit').onchange=$('#cap').oninput=draw;
+
+async function loadAudio(ab){
+  buf=await AC().decodeAudioData(ab);
+  const len=Math.min(5,buf.duration);
+  $('#len').max=Math.min(10,buf.duration);$('#len').value=len;
+  $('#len').disabled=$('#start').disabled=false;syncTrim();updateBtns();
+}
+function syncTrim(){
+  const len=+$('#len').value;
+  $('#start').max=Math.max(0,buf.duration-len);
+  if(+$('#start').value>+$('#start').max)$('#start').value=$('#start').max;
+  $('#sv').textContent=(+$('#start').value).toFixed(1);$('#lv').textContent=len.toFixed(1);
+}
+$('#start').oninput=$('#len').oninput=syncTrim;
+$('#aud').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{await loadAudio(await f.arrayBuffer());status('Audio loaded.')}catch(_){status('That file’s audio couldn’t be decoded. Try an MP3, M4A or WAV.')}
+};
+
+let mr=null,chunks=[];
+$('#rec').onclick=async()=>{
+  if(mr&&mr.state==='recording'){mr.stop();return}
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({audio:true});
+    mr=new MediaRecorder(st);chunks=[];
+    mr.ondataavailable=e=>chunks.push(e.data);
+    mr.onstop=async()=>{st.getTracks().forEach(t=>t.stop());$('#rec').textContent='Record voice';
+      try{await loadAudio(await new Blob(chunks).arrayBuffer());status('Recording loaded.')}catch(_){status('Recording couldn’t be read.')}};
+    mr.start();$('#rec').textContent='Stop recording';status('Recording…');
+  }catch(_){status('Microphone access was blocked. Allow it in your browser settings, or choose an audio file.')}
+};
+
+$('#play').onclick=()=>{
+  if(node){try{node.stop()}catch(_){}node=null;$('#play').textContent='Play clip';return}
+  const a=AC();a.resume();node=a.createBufferSource();node.buffer=buf;node.connect(a.destination);
+  node.onended=()=>{node=null;$('#play').textContent='Play clip'};
+  node.start(0,+$('#start').value,+$('#len').value);$('#play').textContent='Stop';
+};
+
+function toWav(){
+  const rate=22050,s=+$('#start').value,l=+$('#len').value,sr=buf.sampleRate;
+  const n=Math.floor(l*rate),ch=buf.numberOfChannels,out=new DataView(new ArrayBuffer(44+n*2));
+  const w=(o,t)=>[...t].forEach((c,i)=>out.setUint8(o+i,c.charCodeAt(0)));
+  w(0,'RIFF');out.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');out.setUint32(16,16,true);out.setUint16(20,1,true);out.setUint16(22,1,true);
+  out.setUint32(24,rate,true);out.setUint32(28,rate*2,true);out.setUint16(32,2,true);out.setUint16(34,16,true);w(36,'data');out.setUint32(40,n*2,true);
+  const data=[...Array(ch).keys()].map(i=>buf.getChannelData(i));
+  for(let i=0;i<n;i++){
+    const idx=Math.floor((s*sr)+i*sr/rate);let v=0;
+    for(const d of data)v+=d[idx]||0;v/=ch;
+    out.setInt16(44+i*2,Math.max(-1,Math.min(1,v))*32767,true);
+  }
+  return new Blob([out],{type:'audio/wav'});
+}
+async function toSticker(){
+  for(const q of [.92,.8,.65,.5,.35]){
+    const b=await new Promise(r=>cv.toBlob(r,'image/webp',q));
+    if(b&&b.size<100*1024)return b;
+  }
+  return new Promise(r=>cv.toBlob(r,'image/webp',.2));
+}
+function save(b,name){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+$('#dlS').onclick=async()=>{const b=await toSticker();save(b,'sticker.webp');status('Sticker saved ('+Math.round(b.size/1024)+' KB).')};
+$('#dlA').onclick=()=>{save(toWav(),'sticker-sound.wav');status('Audio saved.')};
+$('#share').onclick=async()=>{
+  const files=[new File([await toSticker()],'sticker.webp',{type:'image/webp'}),new File([toWav()],'sticker-sound.wav',{type:'audio/wav'})];
+  if(navigator.canShare&&navigator.canShare({files})){
+    try{await navigator.share({files});status('Shared.')}catch(_){status('Sharing was cancelled.')}
+  }else{save(files[0],'sticker.webp');save(files[1],'sticker-sound.wav');status('Sharing isn’t supported here, so both files were downloaded.')}
+};
+draw();
+</script>
+</body>
+</html>

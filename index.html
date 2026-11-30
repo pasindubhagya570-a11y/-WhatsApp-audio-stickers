@@ -50,6 +50,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <select id="fit"><option value="contain">Whole picture</option><option value="cover">Fill the square</option></select>
       <label for="cap">Caption (optional)</label>
       <input type="text" id="cap" maxlength="30" placeholder="e.g. Oh no!">
+      <label for="pack">Pack name</label>
+      <input type="text" id="pack" maxlength="40" value="My stickers">
+      <label for="auth">Author</label>
+      <input type="text" id="auth" maxlength="40" value="Me">
     </fieldset>
     <fieldset><legend>Sound</legend>
       <input type="file" id="aud" accept="audio/*,video/*" aria-label="Choose audio file">
@@ -69,7 +73,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     </fieldset>
   </div>
 </div>
-<p class="warn">WhatsApp’s built-in sound stickers use a private format that other tools can’t create. This tool makes a normal sticker plus a matching audio clip, so send them together or add the sticker to a pack with a sticker app.</p>
+<p class="warn">The sticker now carries WhatsApp’s sticker tag (512×512 WebP, under 100 KB, 16 px margin). To use it, open WhatsApp’s sticker import: in a chat tap the sticker icon, then Create sticker, and pick this file, or add it to a pack with a sticker app. Real sound stickers need WhatsApp’s own feature, so send the audio clip right after.</p>
 </main>
 <script>
 const $=s=>document.querySelector(s),cv=$('#cv'),ctx=cv.getContext('2d');
@@ -81,7 +85,7 @@ function draw(){
   ctx.clearRect(0,0,512,512);
   if(src){
     const w=src.videoWidth||src.naturalWidth,h=src.videoHeight||src.naturalHeight;
-    const k=$('#fit').value==='cover'?Math.max(512/w,512/h):Math.min(512/w,512/h);
+    const k=$('#fit').value==='cover'?Math.max(512/w,512/h):Math.min(480/w,480/h);
     ctx.drawImage(src,(512-w*k)/2,(512-h*k)/2,w*k,h*k);
   }
   const t=$('#cap').value.trim();
@@ -164,12 +168,34 @@ function toWav(){
   }
   return new Blob([out],{type:'audio/wav'});
 }
-async function toSticker(){
-  for(const q of [.92,.8,.65,.5,.35]){
-    const b=await new Promise(r=>cv.toBlob(r,'image/webp',q));
-    if(b&&b.size<100*1024)return b;
+function addWA(ab,meta){
+  const body=new Uint8Array(ab).slice(12),type=String.fromCharCode(...body.slice(0,4));
+  const js=new TextEncoder().encode(JSON.stringify(meta));
+  const ex=new Uint8Array(22+js.length);
+  ex.set([0x49,0x49,0x2A,0,8,0,0,0,1,0,0x41,0x57,7,0,0,0,0,0,0x16,0,0,0]);
+  new DataView(ex.buffer).setUint32(14,js.length,true);ex.set(js,22);
+  const pad=ex.length%2,parts=[];
+  if(type==='VP8X'){body[8]|=0x08}
+  else{
+    const f=0x08|(type==='VP8L'?0x10:0),W=511,H=511;
+    parts.push(new Uint8Array([86,80,56,88,10,0,0,0,f,0,0,0,W&255,W>>8,0,H&255,H>>8,0]));
   }
-  return new Promise(r=>cv.toBlob(r,'image/webp',.2));
+  parts.push(body);
+  const hd=new Uint8Array(8);hd.set([69,88,73,70]);new DataView(hd.buffer).setUint32(4,ex.length,true);
+  parts.push(hd,ex);if(pad)parts.push(new Uint8Array(1));
+  const len=parts.reduce((a,p)=>a+p.length,0),out=new Uint8Array(12+len);
+  out.set([82,73,70,70]);new DataView(out.buffer).setUint32(4,4+len,true);out.set([87,69,66,80],8);
+  let o=12;for(const p of parts){out.set(p,o);o+=p.length}
+  return out;
+}
+async function toSticker(){
+  const meta={'sticker-pack-id':(crypto.randomUUID?crypto.randomUUID():String(Date.now())),'sticker-pack-name':$('#pack').value||'My stickers','sticker-pack-publisher':$('#auth').value||'Me','emojis':['🔊']};
+  for(const q of [.92,.8,.65,.5,.35,.2]){
+    const b=await new Promise(r=>cv.toBlob(r,'image/webp',q));
+    if(!b||b.type!=='image/webp'){status('This browser can’t write WebP. Use Chrome, Edge or Firefox.');return b}
+    const o=new Blob([addWA(await b.arrayBuffer(),meta)],{type:'image/webp'});
+    if(o.size<100*1024||q===.2)return o;
+  }
 }
 function save(b,name){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
 $('#dlS').onclick=async()=>{const b=await toSticker();save(b,'sticker.webp');status('Sticker saved ('+Math.round(b.size/1024)+' KB).')};
